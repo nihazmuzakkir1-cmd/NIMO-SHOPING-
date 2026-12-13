@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">NIMO</string>
+    <string name="title_activity_main">NIMO</string>
+    <string name="package_name">com.nimo.shopping</string>
+    <string name="custom_url_scheme">com.nimo.shopping</string>
+</resources>

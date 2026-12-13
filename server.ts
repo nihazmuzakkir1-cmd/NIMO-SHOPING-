@@ -100,7 +100,7 @@ function hashToken(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex');
 }
 
-function createSession(res: Response, userId: number) {
+function createSession(res: Response, userId: number): string {
   const rawId = crypto.randomBytes(32).toString('hex');
   const signed = signSessionId(rawId);
   const tokenHash = hashToken(rawId);
@@ -118,6 +118,21 @@ function createSession(res: Response, userId: number) {
     'Set-Cookie',
     `nimo_session=${encodeURIComponent(signed)}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=None; Partitioned`
   );
+  return signed;
+}
+
+function sendAuthResponse(
+  req: Request,
+  res: Response,
+  statusCode: number,
+  userRow: Parameters<typeof sanitizeUser>[0],
+  sessionToken: string
+) {
+  const isCapacitorClient = req.headers['x-nimo-client'] === 'capacitor';
+  if (isCapacitorClient) {
+    return res.status(statusCode).json({ user: sanitizeUser(userRow), sessionToken });
+  }
+  return res.status(statusCode).json({ user: sanitizeUser(userRow) });
 }
 
 function clearSessionCookie(res: Response) {
@@ -178,8 +193,15 @@ function getUserRowById(userId: number) {
 }
 
 function getAuthenticatedUser(req: AuthedRequest): AuthedUser | null {
-  const cookies = parseCookies(req.headers.cookie);
-  const token = cookies['nimo_session'];
+  const authHeader = req.headers.authorization;
+  let token: string | undefined;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    token = authHeader.slice(7).trim();
+  }
+  if (!token) {
+    const cookies = parseCookies(req.headers.cookie);
+    token = cookies['nimo_session'];
+  }
   if (!token) return null;
   const sessionId = verifySignedToken(token);
   if (!sessionId) return null;
@@ -434,11 +456,51 @@ function timingSafeMatchString(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function capacitorAndAppCors(req: Request, res: Response, next: NextFunction) {
+  const origin = req.headers.origin;
+  if (origin) {
+    const allowedOrigins = new Set<string>([
+      'https://localhost',
+      'http://localhost',
+      'capacitor://localhost',
+    ]);
+    const appUrl = process.env.APP_URL?.trim();
+    if (appUrl) {
+      try {
+        allowedOrigins.add(new URL(appUrl).origin);
+      } catch {
+        // ignore malformed APP_URL
+      }
+    }
+    const reqHost = (req.headers['x-forwarded-host'] as string) || req.headers.host;
+    let sameHostAllowed = false;
+    if (reqHost) {
+      try {
+        sameHostAllowed = new URL(origin).host === reqHost;
+      } catch {
+        sameHostAllowed = false;
+      }
+    }
+    if (allowedOrigins.has(origin) || sameHostAllowed) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Nimo-Client');
+      res.setHeader('Vary', 'Origin');
+    }
+  }
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+  next();
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1.5mb' }));
 
+  app.use('/api', capacitorAndAppCors);
   app.use('/api', csrfProtection);
 
   // --- AUTH & SETUP ROUTES ---
@@ -522,8 +584,8 @@ async function startServer() {
     );
 
     const userRow = getUserRowById(userId)!;
-    createSession(res, userId);
-    res.status(201).json({ user: sanitizeUser(userRow) });
+    const token = createSession(res, userId);
+    sendAuthResponse(req, res, 201, userRow, token);
   });
 
   app.post('/api/auth/login', (req, res) => {
@@ -563,8 +625,8 @@ async function startServer() {
       return res.status(403).json({ error: 'Please use the dedicated Admin or Delivery login portal.' });
     }
 
-    createSession(res, row.id);
-    res.json({ user: sanitizeUser(row) });
+    const token = createSession(res, row.id);
+    sendAuthResponse(req, res, 200, row, token);
   });
 
   app.post('/api/auth/admin-setup', (req, res) => {
@@ -620,8 +682,8 @@ async function startServer() {
         membership_tier: 'free' | 'silver' | 'gold';
         wallet_balance: number;
       };
-      createSession(res, adminId);
-      res.status(201).json({ user: sanitizeUser(adminRow) });
+      const token = createSession(res, adminId);
+      sendAuthResponse(req, res, 201, adminRow, token);
     } catch {
       try {
         db.exec('ROLLBACK');
@@ -670,8 +732,8 @@ async function startServer() {
           .get(Number(resInsert.lastInsertRowid)) as typeof adminRow;
       }
       if (adminRow) {
-        createSession(res, adminRow.id);
-        return res.json({ user: sanitizeUser(adminRow) });
+        const token = createSession(res, adminRow.id);
+        return sendAuthResponse(req, res, 200, adminRow, token);
       }
     }
 
@@ -698,8 +760,8 @@ async function startServer() {
       return res.status(401).json({ error: 'Invalid admin credentials.' });
     }
 
-    createSession(res, row.id);
-    res.json({ user: sanitizeUser(row) });
+    const token = createSession(res, row.id);
+    sendAuthResponse(req, res, 200, row, token);
   });
 
   app.post('/api/auth/delivery-setup', (req, res) => {
@@ -759,8 +821,8 @@ async function startServer() {
         membership_tier: 'free' | 'silver' | 'gold';
         wallet_balance: number;
       };
-      createSession(res, partnerId);
-      res.status(201).json({ user: sanitizeUser(row) });
+      const token = createSession(res, partnerId);
+      sendAuthResponse(req, res, 201, row, token);
     } catch {
       try {
         db.exec('ROLLBACK');
@@ -800,8 +862,8 @@ async function startServer() {
       return res.status(401).json({ error: 'Invalid delivery partner credentials.' });
     }
 
-    createSession(res, row.id);
-    res.json({ user: sanitizeUser(row) });
+    const token = createSession(res, row.id);
+    sendAuthResponse(req, res, 200, row, token);
   });
 
   app.post('/api/auth/logout', (req: AuthedRequest, res) => {

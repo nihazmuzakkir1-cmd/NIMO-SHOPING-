@@ -141,23 +141,23 @@ export const AndroidAppModal: React.FC<AndroidAppModalProps> = ({ open, onClose 
             </div>
           </div>
 
-          {/* Option 2: Packaging a Signed .APK Binary via PWABuilder */}
+          {/* Option 2: Native Capacitor Android APK Project */}
           <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
             <div className="flex items-center gap-2 text-slate-900">
               <Info className="w-4 h-4 text-[#0B53EB] shrink-0" />
-              <h4 className="text-xs font-extrabold">Need a downloadable .APK installer file?</h4>
+              <h4 className="text-xs font-extrabold">Native Android APK Project Configured</h4>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              This web cloud runtime cannot compile a signed Android <code>.apk</code> binary directly, so NIMO includes a ready-to-package Web App Manifest &amp; Service Worker. To generate an installable <code>.apk</code> file:
+              Capacitor Android is configured for package <code>com.nimo.shopping</code> (App Name: <strong>NIMO</strong>) with native icons, splash screen, status bar, back navigation, and live backend sync. To compile an installable <code>.apk</code> on your build machine:
             </p>
             <ol className="text-xs text-slate-700 space-y-1 list-decimal list-inside leading-relaxed">
-              <li>Publish / deploy this app so your live HTTPS URL is publicly accessible.</li>
-              <li>Copy the Live App URL above and paste it into <strong>pwabuilder.com</strong>.</li>
-              <li>Choose <strong>Package for Stores → Android → Download .APK</strong>.</li>
+              <li>Download or clone this project and run <code>npm install &amp;&amp; npm run cap:sync</code>.</li>
+              <li>Open <code>android/</code> in Android Studio (<strong>Build → Build APK(s)</strong>) or run <code>cd android &amp;&amp; ./gradlew assembleDebug</code>.</li>
+              <li>Alternatively, paste your published HTTPS URL into <strong>pwabuilder.com</strong> to package a signed APK online.</li>
             </ol>
             <div className="pt-1 flex items-center gap-2 text-[11px] text-[#0B53EB] font-semibold">
               <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              <span>PWA Manifest active at /manifest.webmanifest</span>
+              <span>Package ID: com.nimo.shopping · PWA &amp; Capacitor Ready</span>
             </div>
           </div>
         </div>

@@ -1,5 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiFetch, triggerNativeShare } from './lib/api';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { apiFetch, hydrateNativeSession, triggerNativeShare } from './lib/api';
+import {
+  configureNativeAndroidBars,
+  hideNativeSplashScreen,
+  registerAndroidHardwareBack,
+} from './lib/capacitor';
 import {
   Address,
   AppScreen,
@@ -131,8 +136,10 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    configureNativeAndroidBars().catch(() => {});
     const boot = async () => {
       try {
+        await hydrateNativeSession();
         const [meRes, loadedProducts] = await Promise.all([
           apiFetch<{ user: User | null }>('/api/auth/me'),
           loadPublicData(),
@@ -158,7 +165,10 @@ export default function App() {
         // ignore startup network blip
       } finally {
         setTimeout(() => {
-          if (active) setBooting(false);
+          if (active) {
+            setBooting(false);
+            hideNativeSplashScreen().catch(() => {});
+          }
         }, 850);
       }
     };
@@ -167,6 +177,39 @@ export default function App() {
       active = false;
     };
   }, [loadPublicData, loadUserData]);
+
+  const backHandlerRef = useRef<() => boolean>(() => false);
+  backHandlerRef.current = () => {
+    if (installModalOpen) {
+      setInstallModalOpen(false);
+      return true;
+    }
+    if (shareFallback) {
+      setShareFallback(null);
+      return true;
+    }
+    if (checkoutState.open) {
+      setCheckoutState({ open: false, buyNowItem: null });
+      return true;
+    }
+    if (screen === 'product') {
+      setScreen('home');
+      return true;
+    }
+    if (screen === 'orders') {
+      setScreen('profile');
+      return true;
+    }
+    if (screen !== 'home' && user?.role !== 'admin' && user?.role !== 'delivery') {
+      setScreen('home');
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    return registerAndroidHardwareBack(() => backHandlerRef.current());
+  }, []);
 
   // Real-time sync between Admin and Customer apps (focus + 5s visibility polling)
   useEffect(() => {
