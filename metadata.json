@@ -1,0 +1,6 @@
+{
+  "name": "NIMO",
+  "description": "NIMO — Shop Smart, Live Better. Full-stack mobile shopping app with product catalog, UPI checkout, order tracking, product reels, and Admin & Delivery Partner portals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
