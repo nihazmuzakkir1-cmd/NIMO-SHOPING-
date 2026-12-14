@@ -3,7 +3,6 @@ import { Preferences } from '@capacitor/preferences';
 import { Share } from '@capacitor/share';
 import { ShareSheetPayload } from '../types';
 
-const DEFAULT_DEPLOYED_API_BASE = 'https://ais-pre-vv5leqdnijpnmydssotskx-312689396723.asia-east1.run.app';
 const NATIVE_SESSION_PREF_KEY = 'nimo_native_session';
 
 let nativeSessionToken: string | null = null;
@@ -15,13 +14,14 @@ export function isNativeAndroid(): boolean {
 
 export function getApiBaseUrl(): string {
   const configured = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
-  if (configured) {
-    return configured.replace(/\/+$/, '');
+  if (!configured) {
+    return '';
   }
-  if (Capacitor.isNativePlatform()) {
-    return DEFAULT_DEPLOYED_API_BASE;
+  const normalized = configured.replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(normalized)) {
+    return '';
   }
-  return '';
+  return normalized;
 }
 
 export function resolveApiUrl(pathOrUrl: string): string {
@@ -66,13 +66,21 @@ async function persistNativeSession(token: string | null): Promise<void> {
 }
 
 export async function apiFetch<T = unknown>(url: string, options: RequestInit = {}): Promise<T> {
-  if (Capacitor.isNativePlatform() && !sessionHydrated) {
+  const isNative = Capacitor.isNativePlatform();
+  if (isNative && !sessionHydrated) {
     await hydrateNativeSession();
+  }
+
+  const base = getApiBaseUrl();
+  if (isNative && !base && !/^https?:\/\//i.test(url)) {
+    throw new Error(
+      'Backend API URL (VITE_API_BASE_URL) is not configured in this APK build. Deploy the Express server and rebuild with VITE_API_BASE_URL set to your live HTTPS URL.'
+    );
   }
 
   const headers = new Headers(options.headers || {});
   headers.set('X-Requested-With', 'NIMO-App');
-  if (Capacitor.isNativePlatform()) {
+  if (isNative) {
     headers.set('X-Nimo-Client', 'capacitor');
     if (nativeSessionToken && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${nativeSessionToken}`);
@@ -83,21 +91,35 @@ export async function apiFetch<T = unknown>(url: string, options: RequestInit = 
   }
 
   const targetUrl = resolveApiUrl(url);
-  const res = await fetch(targetUrl, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  let res: Response;
+  try {
+    res = await fetch(targetUrl, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+  } catch {
+    throw new Error(
+      `Unable to reach the NIMO backend (${targetUrl}). Ensure the Express server is deployed over HTTPS and allows Capacitor CORS.`
+    );
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      `Backend returned an unexpected response (HTTP ${res.status}) at ${targetUrl}. Verify VITE_API_BASE_URL points directly to your public NIMO Express API.`
+    );
+  }
 
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
 
   if (url === '/api/auth/logout' && res.ok) {
     await persistNativeSession(null);
-  } else if (res.status === 401 && Capacitor.isNativePlatform()) {
+  } else if (res.status === 401 && isNative) {
     await persistNativeSession(null);
   } else if (
     res.ok &&
-    Capacitor.isNativePlatform() &&
+    isNative &&
     typeof data.sessionToken === 'string' &&
     data.sessionToken.length > 0
   ) {

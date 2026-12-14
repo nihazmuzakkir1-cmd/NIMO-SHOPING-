@@ -3,7 +3,6 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 import {
   db,
   getSessionSecret,
@@ -456,38 +455,64 @@ function timingSafeMatchString(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function capacitorAndAppCors(req: Request, res: Response, next: NextFunction) {
-  const origin = req.headers.origin;
-  if (origin) {
-    const allowedOrigins = new Set<string>([
-      'https://localhost',
-      'http://localhost',
-      'capacitor://localhost',
-    ]);
-    const appUrl = process.env.APP_URL?.trim();
-    if (appUrl) {
+function isAllowedOrigin(origin: string, req: Request): boolean {
+  const exactAllowed = new Set<string>([
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+    'ionic://localhost',
+  ]);
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl) {
+    try {
+      exactAllowed.add(new URL(appUrl).origin);
+    } catch {
+      // ignore malformed APP_URL
+    }
+  }
+  const extraOrigins = process.env.ALLOWED_ORIGINS?.trim();
+  if (extraOrigins) {
+    for (const entry of extraOrigins.split(',')) {
+      const cleaned = entry.trim();
+      if (!cleaned) continue;
       try {
-        allowedOrigins.add(new URL(appUrl).origin);
+        exactAllowed.add(new URL(cleaned).origin);
       } catch {
-        // ignore malformed APP_URL
+        // ignore invalid origin entry
       }
+    }
+  }
+  if (exactAllowed.has(origin)) {
+    return true;
+  }
+
+  try {
+    const parsed = new URL(origin);
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
     }
     const reqHost = (req.headers['x-forwarded-host'] as string) || req.headers.host;
-    let sameHostAllowed = false;
-    if (reqHost) {
-      try {
-        sameHostAllowed = new URL(origin).host === reqHost;
-      } catch {
-        sameHostAllowed = false;
-      }
+    if (reqHost && parsed.host === reqHost) {
+      return true;
     }
-    if (allowedOrigins.has(origin) || sameHostAllowed) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Nimo-Client');
-      res.setHeader('Vary', 'Origin');
-    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function capacitorAndAppCors(req: Request, res: Response, next: NextFunction) {
+  const origin = req.headers.origin;
+  if (origin && isAllowedOrigin(origin, req)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Nimo-Client');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    res.setHeader('Vary', 'Origin');
   }
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
@@ -502,6 +527,11 @@ async function startServer() {
 
   app.use('/api', capacitorAndAppCors);
   app.use('/api', csrfProtection);
+
+  app.get('/api/health', (_req, res) => {
+    db.prepare('SELECT 1').get();
+    res.json({ ok: true, service: 'nimo-api', timestamp: new Date().toISOString() });
+  });
 
   // --- AUTH & SETUP ROUTES ---
   app.get('/api/auth/setup-status', (_req, res) => {
@@ -3011,14 +3041,31 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      return res.status(400).json({ error: 'Invalid JSON request body.' });
+    }
+    console.error('API error:', err);
+    res.status(500).json({ error: 'Internal server error.' });
+  });
+
   // --- VITE / STATIC SERVING ---
-  if (process.env.NODE_ENV === 'production') {
-    const distDir = path.resolve(process.cwd(), 'dist');
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.npm_lifecycle_event === 'start' && fs.existsSync(path.join(distDir, 'index.html')));
+
+  if (isProduction) {
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

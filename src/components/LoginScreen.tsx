@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, Lock, Mail, Phone, ShieldCheck, Smartphone, Truck, User as UserIcon, X } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ArrowLeft, Eye, EyeOff, Lock, Mail, Phone, RefreshCw, ShieldCheck, Smartphone, Truck, User as UserIcon, X } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { User } from '../types';
 import { CitySkylineSvg, NimoBagIcon, NimoWordmark } from './NimoBrand';
@@ -28,6 +28,9 @@ export function LoginScreen({ onSuccess, onBack, initialMode = null, onOpenInsta
     deliveryEnvConfigured: false,
     deliveryClaimed: true,
   });
+  const [setupLoaded, setSetupLoaded] = useState(false);
+  const [setupLoading, setSetupLoading] = useState(false);
+  const [connectionError, setConnectionError] = useState('');
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -39,13 +42,24 @@ export function LoginScreen({ onSuccess, onBack, initialMode = null, onOpenInsta
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    apiFetch<SetupStatus>('/api/auth/setup-status')
-      .then((res) => setSetupStatus(res))
-      .catch(() => {
-        // ignore
-      });
+  const loadSetupStatus = useCallback(async () => {
+    setSetupLoading(true);
+    setConnectionError('');
+    try {
+      const res = await apiFetch<SetupStatus>('/api/auth/setup-status');
+      setSetupStatus(res);
+      setSetupLoaded(true);
+    } catch (err) {
+      setSetupLoaded(false);
+      setConnectionError(err instanceof Error ? err.message : 'Unable to reach NIMO backend server.');
+    } finally {
+      setSetupLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadSetupStatus();
+  }, [loadSetupStatus]);
 
   const resetForm = (nextMode: AuthModalMode) => {
     setError('');
@@ -53,6 +67,9 @@ export function LoginScreen({ onSuccess, onBack, initialMode = null, onOpenInsta
     setPasscode('');
     setShowPass(false);
     setModalMode(nextMode);
+    if (nextMode && !setupLoaded && !setupLoading) {
+      loadSetupStatus();
+    }
   };
 
   const handleCustomerLogin = async (e: React.FormEvent) => {
@@ -269,6 +286,22 @@ export function LoginScreen({ onSuccess, onBack, initialMode = null, onOpenInsta
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {connectionError && (
+              <div className="mb-3 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 space-y-1.5">
+                <div className="font-bold">Server Connection Issue</div>
+                <p className="leading-relaxed">{connectionError}</p>
+                <button
+                  type="button"
+                  onClick={loadSetupStatus}
+                  disabled={setupLoading}
+                  className="inline-flex items-center gap-1.5 font-bold text-[#0B53EB] underline cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${setupLoading ? 'animate-spin' : ''}`} />
+                  {setupLoading ? 'Checking server...' : 'Retry Connection'}
+                </button>
+              </div>
+            )}
 
             {error && (
               <div className="mb-3 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700">
